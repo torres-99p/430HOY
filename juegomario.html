@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Super Mario Bros Clone</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #5c94fc; /* Color de cielo clásico */
+            color: white;
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Courier New', Courier, monospace;
+            touch-action: none;
+        }
+        #game-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            width: 100vw;
+        }
+        canvas {
+            border: 4px solid #000;
+            image-rendering: pixelated;
+            max-width: 95vw;
+            max-height: 70vh;
+            background-color: #5c94fc;
+        }
+        .stats {
+            display: flex;
+            justify-content: space-between;
+            width: 100%;
+            max-width: 600px;
+            margin-bottom: 10px;
+            font-size: 1.5rem;
+            font-weight: bold;
+            color: white;
+            text-shadow: 2px 2px #000;
+        }
+        .controls {
+            margin-top: 20px;
+            display: flex;
+            gap: 20px;
+        }
+        .btn-ctrl {
+            width: 70px;
+            height: 70px;
+            background: rgba(0, 0, 0, 0.5);
+            border: 3px solid #fff;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 30px;
+            user-select: none;
+        }
+        .btn-ctrl:active {
+            background: rgba(255, 255, 255, 0.5);
+        }
+        #message-overlay {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.8);
+            padding: 40px;
+            border-radius: 20px;
+            text-align: center;
+            border: 4px solid #fff;
+            display: block;
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div class="stats">
+        <span>MARIO<br><span id="score">000000</span></span>
+        <span>MONEDAS<br>x<span id="coins">0</span></span>
+        <span>VIDAS<br>x<span id="lives">3</span></span>
+    </div>
+    
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="message-overlay">
+        <h1 id="status-title" class="text-4xl font-bold mb-4 text-red-500">SUPER MARIO</h1>
+        <p id="status-text" class="mb-6 text-xl">¡Rescata a la princesa!</p>
+        <button id="start-btn" class="bg-red-600 hover:bg-red-700 text-white font-bold py-3 px-8 rounded-lg transition text-xl shadow-lg">
+            JUGAR
+        </button>
+    </div>
+
+    <!-- Controles para Móvil -->
+    <div class="controls md:hidden">
+        <div class="btn-ctrl" id="btn-left">◀</div>
+        <div class="btn-ctrl" id="btn-right">▶</div>
+        <div class="btn-ctrl" id="btn-jump">▲</div>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreElement = document.getElementById('score');
+    const coinsElement = document.getElementById('coins');
+    const livesElement = document.getElementById('lives');
+    const overlay = document.getElementById('message-overlay');
+    const startBtn = document.getElementById('start-btn');
+    const statusTitle = document.getElementById('status-title');
+    const statusText = document.getElementById('status-text');
+
+    canvas.width = 600;
+    canvas.height = 400;
+
+    // Estado del Juego
+    let gameRunning = false;
+    let score = 0;
+    let coins = 0;
+    let lives = 3;
+    let cameraX = 0;
+
+    // Constantes de física
+    const GRAVITY = 0.6;
+    const JUMP_FORCE = -12;
+    const SPEED = 5;
+    const GROUND_Y = 350;
+
+    const player = {
+        x: 50,
+        y: GROUND_Y - 32,
+        width: 32,
+        height: 32,
+        velX: 0,
+        velY: 0,
+        jumping: false,
+        grounded: false,
+        isBig: false,
+        facingLeft: false
+    };
+
+    let platforms = [];
+    let enemies = [];
+    let collectibles = [];
+
+    function initLevel() {
+        platforms = [
+            { x: 0, y: GROUND_Y, width: 2000, height: 50, type: 'ground' }, // Suelo largo
+            { x: 200, y: 250, width: 100, height: 32, type: 'block' },
+            { x: 232, y: 250, width: 32, height: 32, type: 'item', item: 'mushroom' },
+            { x: 450, y: 200, width: 150, height: 32, type: 'block' },
+            { x: 700, y: 280, width: 100, height: 32, type: 'pipe' }
+        ];
+
+        // Añadir algunas monedas
+        collectibles = [
+            { x: 210, y: 210, width: 20, height: 20, type: 'coin', collected: false },
+            { x: 460, y: 160, width: 20, height: 20, type: 'coin', collected: false },
+            { x: 500, y: 160, width: 20, height: 20, type: 'coin', collected: false }
+        ];
+
+        enemies = [
+            { x: 400, y: GROUND_Y - 32, width: 32, height: 32, velX: -1.5, type: 'goomba', alive: true },
+            { x: 800, y: GROUND_Y - 32, width: 32, height: 32, velX: -2, type: 'goomba', alive: true }
+        ];
+
+        // Generación extra para "infinito"
+        for(let i=1; i<10; i++) {
+            let startX = 1000 * i;
+            platforms.push({ x: startX + 200, y: 250, width: 120, height: 32, type: 'block' });
+            enemies.push({ x: startX + 500, y: GROUND_Y - 32, width: 32, height: 32, velX: -1.5, type: 'goomba', alive: true });
+        }
+    }
+
+    function drawPlayer() {
+        ctx.save();
+        ctx.translate(player.x - cameraX, player.y);
+        if (player.facingLeft) {
+            ctx.scale(-1, 1);
+            ctx.translate(-player.width, 0);
+        }
+
+        // Cuerpo de Mario
+        ctx.fillStyle = "red";
+        ctx.fillRect(4, 0, player.width - 8, player.height); // Overol/Camisa
+        
+        ctx.fillStyle = "#ffcc99"; // Piel
+        ctx.fillRect(8, 4, 16, 12);
+        
+        ctx.fillStyle = "brown"; // Zapatos
+        ctx.fillRect(2, player.height - 6, 10, 6);
+        ctx.fillRect(player.width - 12, player.height - 6, 10, 6);
+        
+        ctx.fillStyle = "red"; // Gorra
+        ctx.fillRect(6, 0, 20, 6);
+        
+        ctx.restore();
+    }
+
+    function drawGoomba(g) {
+        if (!g.alive) return;
+        ctx.fillStyle = "#8B4513";
+        ctx.fillRect(g.x - cameraX, g.y + 10, g.width, g.height - 10); // Cuerpo
+        ctx.fillStyle = "#ffcc99";
+        ctx.fillRect(g.x - cameraX + 4, g.y, g.width - 8, 12); // Cabeza
+        ctx.fillStyle = "black";
+        ctx.fillRect(g.x - cameraX + 8, g.y + 4, 4, 4); // Ojos
+        ctx.fillRect(g.x - cameraX + 20, g.y + 4, 4, 4);
+    }
+
+    function drawScene() {
+        // Dibujar Suelo y Plataformas
+        platforms.forEach(p => {
+            if (p.type === 'ground') {
+                ctx.fillStyle = "#914a22";
+                ctx.fillRect(p.x - cameraX, p.y, p.width, p.height);
+                ctx.fillStyle = "#2ecc71";
+                ctx.fillRect(p.x - cameraX, p.y, p.width, 8); // Césped
+            } else if (p.type === 'block') {
+                ctx.fillStyle = "#f39c12";
+                ctx.fillRect(p.x - cameraX, p.y, p.width, p.height);
+                ctx.strokeStyle = "black";
+                ctx.strokeRect(p.x - cameraX, p.y, p.width, p.height);
+            } else if (p.type === 'item') {
+                ctx.fillStyle = "#d35400";
+                ctx.fillRect(p.x - cameraX, p.y, p.width, p.height);
+                ctx.fillStyle = "white";
+                ctx.font = "20px Arial";
+                ctx.fillText("?", p.x - cameraX + 10, p.y + 24);
+            }
+        });
+
+        // Dibujar Coleccionables
+        collectibles.forEach(c => {
+            if (!c.collected) {
+                ctx.fillStyle = "gold";
+                ctx.beginPath();
+                ctx.arc(c.x - cameraX + c.width/2, c.y + c.height/2, c.width/2, 0, Math.PI*2);
+                ctx.fill();
+                ctx.strokeStyle = "#b8860b";
+                ctx.stroke();
+            }
+        });
+
+        enemies.forEach(drawGoomba);
+    }
+
+    function update() {
+        if (!gameRunning) return;
+
+        // Gravedad
+        player.velY += GRAVITY;
+        player.y += player.velY;
+        player.x += player.velX;
+        player.grounded = false;
+
+        // Cámara sigue a Mario
+        if (player.x > canvas.width / 2) {
+            cameraX = player.x - canvas.width / 2;
+        }
+
+        // Colisiones con plataformas
+        platforms.forEach(p => {
+            if (player.x < p.x + p.width &&
+                player.x + player.width > p.x &&
+                player.y < p.y + p.height &&
+                player.y + player.height > p.y) {
+                
+                // Colisión desde arriba
+                if (player.velY > 0 && player.y + player.height - player.velY <= p.y) {
+                    player.y = p.y - player.height;
+                    player.velY = 0;
+                    player.jumping = false;
+                    player.grounded = true;
+                }
+                // Colisión desde abajo (golpear bloques)
+                else if (player.velY < 0 && player.y - player.velY >= p.y + p.height) {
+                    player.y = p.y + p.height;
+                    player.velY = 0;
+                    if (p.type === 'item') {
+                        p.type = 'block'; // Se vuelve bloque vacío
+                        score += 100;
+                        player.isBig = true;
+                        player.height = 48;
+                    }
+                }
+            }
+        });
+
+        // Enemigos
+        enemies.forEach(e => {
+            if (!e.alive) return;
+            e.x += e.velX;
+
+            // Rebotar enemigos en obstáculos (simplificado)
+            if (e.x < 0) e.velX *= -1;
+
+            // Colisión con jugador
+            if (player.x < e.x + e.width &&
+                player.x + player.width > e.x &&
+                player.y < e.y + e.height &&
+                player.y + player.height > e.y) {
+                
+                // Aplastar enemigo
+                if (player.velY > 0 && player.y + player.height < e.y + e.height/2) {
+                    e.alive = false;
+                    player.velY = JUMP_FORCE / 1.5;
+                    score += 200;
+                } else {
+                    // Daño a Mario
+                    if (player.isBig) {
+                        player.isBig = false;
+                        player.height = 32;
+                        e.alive = false; // "Inmunidad" momentánea eliminando al bicho
+                    } else {
+                        gameOver();
+                    }
+                }
+            }
+        });
+
+        // Monedas
+        collectibles.forEach(c => {
+            if (!c.collected && 
+                player.x < c.x + c.width &&
+                player.x + player.width > c.x &&
+                player.y < c.y + c.height &&
+                player.y + player.height > c.y) {
+                c.collected = true;
+                coins++;
+                score += 50;
+                coinsElement.innerText = coins;
+            }
+        });
+
+        // Límites
+        if (player.y > canvas.height) gameOver();
+        if (player.x < cameraX) player.x = cameraX;
+
+        scoreElement.innerText = score.toString().padStart(6, '0');
+
+        // Renderizado
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        drawScene();
+        drawPlayer();
+
+        requestAnimationFrame(update);
+    }
+
+    function gameOver() {
+        lives--;
+        livesElement.innerText = lives;
+        gameRunning = false;
+        
+        if (lives <= 0) {
+            statusTitle.innerText = "GAME OVER";
+            statusText.innerText = `Puntuación final: ${score}`;
+            startBtn.innerText = "REINTENTAR";
+            overlay.style.display = 'block';
+        } else {
+            // Reiniciar posición
+            player.x = cameraX + 50;
+            player.y = 100;
+            player.velX = 0;
+            player.velY = 0;
+            setTimeout(() => { gameRunning = true; update(); }, 500);
+        }
+    }
+
+    // Controles
+    const keys = {};
+    window.addEventListener('keydown', e => {
+        keys[e.code] = true;
+        if (e.code === 'ArrowRight' || e.code === 'KeyD') { player.velX = SPEED; player.facingLeft = false; }
+        if (e.code === 'ArrowLeft' || e.code === 'KeyA') { player.velX = -SPEED; player.facingLeft = true; }
+        if ((e.code === 'Space' || e.code === 'ArrowUp') && !player.jumping && player.grounded) {
+            player.velY = JUMP_FORCE;
+            player.jumping = true;
+            player.grounded = false;
+        }
+    });
+
+    window.addEventListener('keyup', e => {
+        keys[e.code] = false;
+        if (e.code === 'ArrowRight' || e.code === 'KeyD' || e.code === 'ArrowLeft' || e.code === 'KeyA') {
+            player.velX = 0;
+        }
+    });
+
+    // Controles Móviles
+    document.getElementById('btn-left').ontouchstart = () => { player.velX = -SPEED; player.facingLeft = true; };
+    document.getElementById('btn-right').ontouchstart = () => { player.velX = SPEED; player.facingLeft = false; };
+    document.getElementById('btn-jump').ontouchstart = () => { if(player.grounded) player.velY = JUMP_FORCE; };
+    document.querySelectorAll('.btn-ctrl').forEach(b => b.ontouchend = () => player.velX = 0);
+
+    startBtn.onclick = () => {
+        if (lives <= 0) {
+            lives = 3;
+            score = 0;
+            coins = 0;
+            livesElement.innerText = lives;
+        }
+        overlay.style.display = 'none';
+        cameraX = 0;
+        player.x = 50;
+        player.y = 100;
+        player.isBig = false;
+        player.height = 32;
+        initLevel();
+        gameRunning = true;
+        update();
+    };
+
+    // Inicializar
+    initLevel();
+</script>
+</body>
+</html>
